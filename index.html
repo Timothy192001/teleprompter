@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080a0d">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="A portable voice-following teleprompter. Scripts stay in your browser.">
+<title>Timothy Campbell — Teleprompter</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --font: 32px; --bg: #080a0d; --panel: #171b22; --line: #39414e; --text: #fff; --accent: #ffd84d; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  button, select, textarea { font: inherit; }
+  button { min-height: 48px; min-width: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #252b35; color: #fff; font-size: 16px; font-weight: 650; cursor: pointer; touch-action: manipulation; }
+  button:hover { background: #343c49; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button[aria-pressed="true"], button.primary { background: var(--accent); border-color: var(--accent); color: #111; }
+  button:disabled { opacity: .5; cursor: default; }
+  [hidden] { display: none !important; }
+  #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  #camera {
+    position: relative; flex: 0 0 28vh; height: 28vh; flex-basis: 28dvh; height: 28dvh;
+    overflow: hidden; background: #151a21; border-bottom: 1px solid var(--line);
+  }
+  #video { width: 100%; height: 100%; display: block; object-fit: cover; background: #151a21; }
+  #video.mirrored { transform: scaleX(-1); }
+  #cameraMessage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; text-align: center; color: #dce2ea; background: #151a21; font-size: 15px; }
+  #reader {
+    position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior: contain; background: var(--bg); scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  #reader.locked { overflow-y: hidden; }
+  #content { position: relative; }
+  #content.mirrored { transform: scaleX(-1); }
+  #guide { position: absolute; left: 0; right: 0; top: 33.333%; height: 0; border-top: 1px solid rgba(255,216,77,.14); pointer-events: none; z-index: 0; }
+  #main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #script {
+    position: relative; width: 100%; max-width: 1200px; margin: 0 auto;
+    padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
+    font-size: var(--font); line-height: 1.5; font-weight: 650; text-align: left;
+    overflow-wrap: anywhere; -webkit-user-select: none; user-select: none;
+  }
+  #script p { margin: 0 0 .65em; }
+  .w { color: #f5f7fa; border-radius: .16em; cursor: pointer; padding: .03em 0; }
+  .w.read { color: #777f8c; }
+  .w.current-line { color: #fff; }
+  .w.read.current-line { color: #929aa7; }
+  .w.current { background: var(--accent); color: #080a0d; box-shadow: 0 0 0 .06em var(--accent); }
+  #toolbar {
+    flex: none; display: flex; align-items: center; gap: 6px;
+    padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: var(--panel); border-top: 1px solid var(--line); z-index: 5;
+  }
+  #statusWrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-left: 4px; }
+  #status { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; line-height: 1.2; }
+  #status::before { content: ""; width: 10px; height: 10px; flex: none; border-radius: 50%; background: #a0a7b2; }
+  #status[data-state="listening"]::before, #status[data-state="auto"]::before { background: #42e58b; box-shadow: 0 0 0 3px rgba(66,229,139,.15); }
+  #status[data-state="unsupported"]::before, #status[data-state="error"]::before { background: #ffad66; }
+  #detail { color: #bec6d2; font-size: 12px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #progress { position: absolute; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 3; pointer-events: none; }
+  #panel {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 8;
+    max-width: 900px; max-height: calc(100% - 16px); overflow-y: auto;
+    margin: 0 auto; padding: 10px; background: rgba(23,27,34,.98);
+    border: 1px solid #4a5463; border-radius: 14px; box-shadow: 0 -8px 30px rgba(0,0,0,.5);
+  }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .grid + .grid, .speed { margin-top: 8px; }
+  .grid button { padding: 6px; }
+  .speed { display: flex; align-items: center; gap: 10px; min-height: 48px; font-size: 15px; }
+  .speed input { flex: 1; min-width: 80px; height: 48px; accent-color: var(--accent); }
+  .speed output { min-width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
+  .hint { margin: 8px 2px 0; color: #c1c9d4; font-size: 13px; line-height: 1.4; }
+  dialog { width: min(720px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); padding: 16px; border: 1px solid #4a5463; border-radius: 16px; background: var(--panel); color: white; }
+  dialog::backdrop { background: rgba(0,0,0,.75); }
+  dialog h2 { margin: 0 0 10px; font-size: 22px; }
+  textarea { display: block; width: 100%; height: min(48dvh, 440px); min-height: 90px; resize: vertical; padding: 12px; border: 1px solid #596474; border-radius: 10px; background: #080a0d; color: white; font-size: 18px; line-height: 1.45; }
+  .dialogActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  #editorError { color: #ffad66; min-height: 0; margin: 6px 0 0; }
+  #notice { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 10; max-width: calc(100% - 20px); padding: 10px 14px; border-radius: 10px; background: #f5f7fa; color: #111; font-size: 14px; pointer-events: none; }
+  @media (min-width: 700px) {
+    .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    #script { padding-left: 32px; padding-right: 32px; }
+  }
+  @media (max-height: 500px) {
+    #toolbar { padding-top: 3px; padding-bottom: max(3px, env(safe-area-inset-bottom)); }
+    button { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+    #cameraMessage { font-size: 13px; }
+    #cameraMessage .cameraHelp { display: none; }
+    #status, #detail { white-space: nowrap; }
+    dialog { padding: 10px; }
+    dialog h2 { font-size: 18px; margin-bottom: 6px; }
+    .dialogActions { margin-top: 6px; }
+  }
+  @media (max-width: 420px) {
+    #toolbar button { padding-left: 10px; padding-right: 10px; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="camera" aria-label="Camera preview">
+    <video id="video" autoplay muted playsinline aria-label="Live camera"></video>
+    <div id="cameraMessage">
+      <div id="cameraText">Starting camera…</div>
+      <div class="cameraHelp" id="cameraHelp"></div>
+    </div>
+  </section>
+  <div id="main">
+    <div id="progress"></div>
+    <main id="reader" aria-label="Script" tabindex="-1">
+      <div id="content">
+        <div id="topSpacer"></div>
+        <article id="script"></article>
+        <div id="bottomSpacer"></div>
+      </div>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <section id="panel" aria-label="More controls" hidden>
+      <div class="grid">
+        <button id="editBtn" type="button">Script</button>
+        <button id="smallerBtn" type="button" aria-label="Decrease font size">A−</button>
+        <button id="largerBtn" type="button" aria-label="Increase font size">A+</button>
+        <button id="backBtn" type="button">← Back</button>
+        <button id="nextBtn" type="button">Next →</button>
+        <button id="restartBtn" type="button">Restart</button>
+      </div>
+      <div class="grid modes" role="group" aria-label="Scrolling mode">
+        <button type="button" data-mode="voice" aria-pressed="true">Voice</button>
+        <button type="button" data-mode="manual" aria-pressed="false">Tap / scroll</button>
+        <button type="button" data-mode="auto" aria-pressed="false">Autoscroll</button>
+        <button id="mirrorTextBtn" type="button" aria-pressed="false">Mirror text</button>
+        <button id="mirrorCameraBtn" type="button" aria-pressed="true">Mirror camera</button>
+        <button id="cameraBtn" type="button">Camera off</button>
+      </div>
+      <label class="speed" for="speed">Autoscroll speed
+        <input id="speed" type="range" min="40" max="300" step="5" value="140">
+        <output id="speedOut" for="speed">140 wpm</output>
+      </label>
+      <p class="hint" id="speechHint">Space: pause/resume. Arrow keys: move through the script. Tap any word to move there.</p>
+      <p class="hint">Saved on this device only. Use while parked.</p>
+    </section>
+  </div>
+  <div id="toolbar">
+    <div id="statusWrap">
+      <div id="status" role="status" aria-live="polite" data-state="paused">Paused</div>
+      <div id="detail">Tap Start to follow your voice</div>
+    </div>
+    <button id="playBtn" class="primary" type="button">Start</button>
+    <button id="toggleBtn" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
+  </div>
+</div>
+
+<dialog id="editor" aria-labelledby="editorTitle">
+  <h2 id="editorTitle">Your script</h2>
+  <label for="editorText" class="hint">Paste or type the words you want to read.</label>
+  <textarea id="editorText" spellcheck="false"></textarea>
+  <p id="editorError" role="alert"></p>
+  <div class="dialogActions">
+    <button id="loadBtn" type="button">Load .txt / .md</button>
+    <button id="sampleBtn" type="button">Use sample</button>
+    <button id="cancelBtn" type="button">Cancel</button>
+    <button id="saveBtn" class="primary" type="button">Save script</button>
+  </div>
+  <p class="hint">Markdown files with a “Teleprompter text” section load only that section.</p>
+  <input id="fileInput" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden>
+</dialog>
+
+<script>
+/* MATCHER-START */
+(function (root) {
+  'use strict';
+  const ONES = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+  const TENS = ['', '', 'twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+  const NUMBER_WORDS = new Set(ONES.concat(TENS.filter(Boolean), ['hundred','thousand','million','billion','trillion']));
+  const COMMON = new Set(['a','an','the','and','or','to','of','in','on','at','is','it','i','you','for','with','from','that','this','be','are','was','as','by','we','so','but','my','your','what']);
+  const FILLER = new Set(['um','uh','erm','hmm','uhm','mm']);
+
+  function intWords(n) {
+    if (n < 20) return [ONES[n]];
+    if (n < 100) {
+      const r = n % 10;
+      return r ? [TENS[Math.floor(n / 10)], ONES[r]] : [TENS[Math.floor(n / 10)]];
+    }
+    if (n < 1000) {
+      const r = n % 100;
+      return [ONES[Math.floor(n / 100)], 'hundred'].concat(r ? intWords(r) : []);
+    }
+    const scales = [[1e12,'trillion'],[1e9,'billion'],[1e6,'million'],[1e3,'thousand']];
+    for (const [value, name] of scales) {
+      if (n >= value) {
+        const q = Math.floor(n / value), r = n % value;
+        return intWords(q).concat([name], r ? intWords(r) : []);
+      }
+    }
+    return [];
+  }
+
+  function numeric(text) {
+    const parts = text.replace(/,/g, '').split('.');
+    const whole = parts[0];
+    let out = (whole.length > 15 || (whole.length > 1 && whole[0] === '0'))
+      ? whole.split('').map(d => ONES[+d]) : intWords(Number(whole));
+    if (parts.length > 1) out = out.concat(['point'], parts[1].split('').map(d => ONES[+d]));
+    return out;
+  }
+
+  function normalizeToken(raw) {
+    let s = String(raw || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    s = s.replace(/[’‘ʼ']/g, '');
+    s = s.replace(/^https?:\/\//, '');
+    if (/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|app|org|io|edu|gov|co|md)(?:\/[^\s]*)?[.,!?;:]?$/.test(s)) {
+      s = s.replace(/[.,!?;:]+$/, '').replace(/\./g, ' dot ').replace(/\//g, ' slash ');
+    }
+    s = s.replace(/\$(\d+(?:,\d{3})*(?:\.\d+)?)/g, function (_, num) {
+      return ' ' + numeric(num).join(' ') + ' dollars ';
+    });
+    s = s.replace(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*%/g, function (_, num) {
+      return ' ' + numeric(num).join(' ') + ' percent ';
+    });
+    s = s.replace(/\d+(?:,\d{3})*(?:\.\d+)?/g, function (num) {
+      return ' ' + numeric(num).join(' ') + ' ';
+    });
+    s = s.replace(/&/g, ' and ').replace(/%/g, ' percent ');
+    s = s.replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ');
+    return s.trim().split(/\s+/).filter(Boolean);
+  }
+
+  function isOptionalAnd(prev, next) {
+    return ['hundred','thousand','million','billion'].includes(prev) && NUMBER_WORDS.has(next);
+  }
+
+  function speechTokens(text) {
+    return String(text || '').trim().split(/\s+/).filter(Boolean).flatMap(normalizeToken);
+  }
+
+  function normalize(text) {
+    const words = speechTokens(text);
+    return words.filter((w, i) => !(w === 'and' && i > 0 && isOptionalAnd(words[i - 1], words[i + 1])));
+  }
+
+  function parseScript(text) {
+    const display = [];
+    const tokens = [];
+    const paragraphs = String(text || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/);
+    let pIndex = 0;
+    for (const para of paragraphs) {
+      const words = para.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) continue;
+      for (const word of words) {
+        const parts = normalizeToken(word);
+        const d = display.length;
+        display.push({ text: word, paragraph: pIndex, start: tokens.length, end: tokens.length + parts.length });
+        for (const p of parts) tokens.push({ word: p, display: d });
+      }
+      pIndex++;
+    }
+    const kept = [];
+    const remap = [];
+    for (let i = 0; i < tokens.length; i++) {
+      remap.push(kept.length);
+      const t = tokens[i];
+      if (t.word === 'and' && i > 0 && i + 1 < tokens.length &&
+          isOptionalAnd(tokens[i - 1].word, tokens[i + 1].word)) continue;
+      kept.push(t);
+    }
+    remap.push(kept.length);
+    for (const d of display) {
+      d.start = remap[d.start];
+      d.end = remap[d.end];
+    }
+    return { display, tokens: kept };
+  }
+
+  function distance(a, b) {
+    if (a === b) return 0;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  function similarity(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (NUMBER_WORDS.has(a) || NUMBER_WORDS.has(b)) return 0;
+    const min = Math.min(a.length, b.length);
+    if (min < 4) return 0;
+    const allowed = min >= 8 ? 2 : 1;
+    if (Math.abs(a.length - b.length) > allowed) return 0;
+    return distance(a, b) <= allowed ? 0.8 : 0;
+  }
+
+  function markdownToText(text, filename) {
+    let s = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (!filename || !/\.(md|markdown)$/i.test(filename)) return s.trim();
+    s = s.replace(/<!--[\s\S]*?-->/g, '');
+    const section = s.match(/^##\s+Teleprompter text\s*\n([\s\S]*?)(?=^#{1,2}\s+|(?![\s\S]))/im);
+    if (section) s = section[1];
+    return s
+      .replace(/^\s*```.*$/gm, '')
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+      .replace(/^\s*>\s?/gm, '')
+      .replace(/^\s*(?:[-*+] |\d+\. )/gm, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/(\*\*|__)(.*?)\1/g, '$2')
+      .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, '$1$2')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .trim();
+  }
+
+  function createMatcher(script) {
+    const parsed = parseScript(script);
+    const words = parsed.tokens.map(t => t.word);
+    let pos = 0;
+    let recent = [];
+    let pendingAnd = false;
+    let lastSpoken = '';
+
+    function save() {
+      return { pos, recent: recent.slice(), pendingAnd, lastSpoken };
+    }
+    function restore(s) {
+      pos = s.pos;
+      recent = s.recent.slice();
+      pendingAnd = s.pendingAnd;
+      lastSpoken = s.lastSpoken;
+    }
+    function setPosition(p) {
+      pos = Math.max(0, Math.min(words.length, p | 0));
+      recent = [];
+      pendingAnd = false;
+      lastSpoken = '';
+      return pos;
+    }
+
+    // Align a short spoken run so that it ends exactly at script index end.
+    function alignEnd(heard, end) {
+      const h = heard.length;
+      const start = Math.max(0, end - h - 1);
+      const seg = words.slice(start, end + 1);
+      const n = seg.length;
+      if (!similarity(heard[h - 1], words[end])) return null;
+      const dp = Array.from({ length: h + 1 }, () => Array(n + 1).fill(null));
+      for (let j = 0; j <= n; j++) dp[0][j] = { score: 0, matches: 0, distinct: 0 };
+
+      function put(i, j, v) {
+        const old = dp[i][j];
+        if (!old || v.score > old.score || (v.score === old.score && v.matches > old.matches)) dp[i][j] = v;
+      }
+      for (let i = 1; i <= h; i++) {
+        for (let j = 0; j <= n; j++) {
+          if (j > 0 && dp[i - 1][j - 1]) {
+            const prev = dp[i - 1][j - 1];
+            const sim = similarity(heard[i - 1], seg[j - 1]);
+            if (sim) put(i, j, { score: prev.score + 2 * sim, matches: prev.matches + 1,
+              distinct: prev.distinct + (COMMON.has(seg[j - 1]) ? 0 : 1) });
+            else put(i, j, { score: prev.score - 1.6, matches: prev.matches, distinct: prev.distinct });
+          }
+          if (dp[i - 1][j]) {
+            const prev = dp[i - 1][j];
+            put(i, j, { score: prev.score - 1.1, matches: prev.matches, distinct: prev.distinct });
+          }
+          if (j > 0 && dp[i][j - 1]) {
+            const prev = dp[i][j - 1];
+            put(i, j, { score: prev.score - 1.1, matches: prev.matches, distinct: prev.distinct });
+          }
+        }
+      }
+      const prev = dp[h - 1][n - 1];
+      if (!prev) return null;
+      return {
+        score: prev.score + 2 * similarity(heard[h - 1], seg[n - 1]),
+        matches: prev.matches + 1,
+        distinct: prev.distinct + (COMMON.has(seg[n - 1]) ? 0 : 1),
+        end
+      };
+    }
+
+    function resync() {
+      let best = null;
+      let backward = false;
+      for (const len of [4, 3]) {
+        if (recent.length < len) continue;
+        const heard = recent.slice(-len);
+        const from = Math.max(0, pos - 10);
+        const to = Math.min(words.length - 1, pos + 39);
+        let candidate = null;
+        let behindBest = null;
+        for (let end = from; end <= to; end++) {
+          if (!similarity(heard[len - 1], words[end])) continue;
+          const a = alignEnd(heard, end);
+          if (!a || a.matches < 3) continue;
+          const threshold = len === 3 ? 5.0 : 5.3;
+          if (a.score < threshold || a.distinct < 1) continue;
+          const adjusted = a.score - Math.max(0, end + 1 - pos) * 0.012;
+          const item = Object.assign({}, a, { adjusted, len });
+          if (end < pos) {
+            if (!behindBest || adjusted > behindBest.adjusted) behindBest = item;
+          } else if (!candidate || adjusted > candidate.adjusted) {
+            candidate = item;
+          }
+        }
+        if (candidate) {
+          if (behindBest && behindBest.adjusted >= candidate.adjusted - 0.15) {
+            backward = true;
+          } else if (!best || candidate.adjusted > best.adjusted) {
+            best = candidate;
+          }
+        } else if (behindBest) {
+          backward = true;
+        }
+      }
+      return best || (backward ? { behind: true } : null);
+    }
+
+    function consume(w) {
+      if (!w) return;
+      if (FILLER.has(w) && words[pos] !== w) return;
+      if (pendingAnd) {
+        pendingAnd = false;
+        if (!NUMBER_WORDS.has(w)) consumeRaw('and');
+      }
+      if (w === 'and' && ['hundred','thousand','million','billion'].includes(lastSpoken)) {
+        pendingAnd = true;
+        lastSpoken = w;
+        return;
+      }
+      lastSpoken = w;
+      consumeRaw(w);
+    }
+
+    function consumeRaw(w) {
+      recent.push(w);
+      if (recent.length > 8) recent.shift();
+      if (pos >= words.length) return;
+
+      if (similarity(w, words[pos])) {
+        pos += 1;
+        return;
+      }
+
+      const wide = resync();
+      if (wide && !wide.behind && wide.end + 1 > pos) {
+        pos = wide.end + 1;
+        return;
+      }
+      if (wide && wide.behind) return;
+
+      const prev = pos > 0 ? words[pos - 1] : '';
+      if (similarity(w, prev)) return;
+      if (pos > 1 && similarity(w, words[pos - 2])) return;
+
+      // Small forward window: skip one missed script word only for a distinctive word.
+      const j = pos + 1;
+      if (j < words.length && words[j] === w && !COMMON.has(w) && !NUMBER_WORDS.has(w) && w.length >= 4) {
+        pos = j + 1;
+        return;
+      }
+
+      // Two consecutive spoken words matching just ahead can skip a few script words.
+      if (recent.length >= 2) {
+        const a = recent[recent.length - 2];
+        for (let k = pos + 1; k <= Math.min(words.length - 1, pos + 3); k++) {
+          if (similarity(w, words[k]) && similarity(a, words[k - 1]) &&
+              (!COMMON.has(a) || !COMMON.has(w))) {
+            let repeated = false;
+            for (let b = Math.max(1, pos - 10); b < pos; b++) {
+              if (similarity(a, words[b - 1]) && similarity(w, words[b])) repeated = true;
+            }
+            if (!repeated) {
+              pos = k + 1;
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    function feed(input) {
+      const list = Array.isArray(input) ? input : speechTokens(input);
+      const before = pos;
+      for (const w of list) consume(w);
+      if (pos < before) pos = before;
+      return pos;
+    }
+
+    function currentDisplay() {
+      if (!parsed.display.length) return -1;
+      if (pos >= parsed.tokens.length) return parsed.display.length;
+      return parsed.tokens[pos].display;
+    }
+
+    return {
+      parsed,
+      get position() { return pos; },
+      feed, save, restore, setPosition, currentDisplay,
+      get length() { return parsed.tokens.length; }
+    };
+  }
+
+  const api = { normalize, normalizeToken, speechTokens, parseScript, similarity, createMatcher, markdownToText };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.TeleprompterMatcher = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* MATCHER-END */
+</script>
+<script>
+(function () {
+  'use strict';
+  const M = window.TeleprompterMatcher;
+  const $ = id => document.getElementById(id);
+  const SAMPLE = "Prices didn't crash in Prince George's County. Here's what did change.\n\nI'm Timothy Campbell with eXp Realty. Here are Bright MLS numbers for November.\n\nThe median sold price: just under four hundred thirty thousand dollars, unchanged from last November.\n\nWhat changed is supply. Compared with last November, active listings were up thirty-three percent, and months of supply went from two point seven to three point eight.\n\nBuyers may have more time to compare and negotiate. Sellers, price from recent sales.\n\nWant to know what your home could sell for? Request a free valuation at timothycampbell dot netlify dot app slash valuation.";
+  const KEY = 'timothy-teleprompter-v1';
+  const SR = [window.SpeechRecognition, window.webkitSpeechRecognition].find(Boolean);
+
+  const defaults = {
+    script: SAMPLE, fontSize: null, mirrorText: false, mirrorCamera: true,
+    mode: SR ? 'voice' : 'manual', speed: 140, camera: true, panelOpen: false
+  };
+  let settings = Object.assign({}, defaults);
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      for (const k of Object.keys(defaults)) {
+        if (Object.prototype.hasOwnProperty.call(saved, k)) settings[k] = saved[k];
+      }
+    }
+  } catch (_) {}
+  if (typeof settings.script !== 'string' || !settings.script.trim()) settings.script = SAMPLE;
+  if (!['voice','manual','auto'].includes(settings.mode)) settings.mode = defaults.mode;
+  if (settings.mode === 'voice' && !SR) settings.mode = 'manual';
+  if (!Number.isFinite(settings.fontSize)) settings.fontSize = null;
+  settings.speed = Math.max(40, Math.min(300, Number(settings.speed) || 140));
+
+  let matcher = M.createMatcher(settings.script);
+  let spans = [];
+  let running = false;
+  let recognition = null;
+  let tracker = null;
+  let restartTimer = null;
+  let localDisabled = false;
+  let localState = 'unknown';
+  let failures = 0;
+  let stream = null;
+  let cameraRequest = 0;
+  let wakeLock = null;
+  let noticeTimer = null;
+  let errorMessage = '';
+  let userScrollTimer = null;
+  let userScrolling = false;
+  let autoAccumulator = 0;
+  let lastFrame = 0;
+  let scrollTarget = null;
+  let previousClasses = [];
+
+  function store() {
+    try { localStorage.setItem(KEY, JSON.stringify(settings)); }
+    catch (_) { notify('This browser could not save your settings.'); }
+  }
+
+  function notify(message) {
+    const n = $('notice');
+    n.textContent = message;
+    n.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { n.hidden = true; }, 2800);
+  }
+
+  function responsiveFont() {
+    if (settings.fontSize) return Math.max(18, Math.min(120, settings.fontSize));
+    if (window.innerWidth >= 1200) return 60;
+    if (window.innerHeight < 500) return 28;
+    if (window.innerWidth >= 700) return 40;
+    return 32;
+  }
+
+  // Reprocess only uncommitted recognition results so interim revisions don't add words twice.
+  function createTracker() {
+    return {
+      base: matcher.save(),
+      committed: 0,
+      skip: 0,
+      chunks: [],
+      update(results) {
+        const high = matcher.position;
+        matcher.restore(this.base);
+        this.chunks = Array.from(results, r => ({
+          tokens: M.speechTokens(r[0] ? r[0].transcript : ''),
+          final: !!r.isFinal
+        }));
+        let remaining = this.skip;
+        let canCommit = true;
+        let highest = high;
+        for (let i = this.committed; i < this.chunks.length; i++) {
+          let toks = this.chunks[i].tokens;
+          if (remaining > 0) {
+            const drop = Math.min(remaining, toks.length);
+            toks = toks.slice(drop);
+            remaining -= drop;
+          }
+          matcher.feed(toks);
+          if (matcher.position < highest) {
+            const s = matcher.save();
+            s.pos = highest;
+            matcher.restore(s);
+          }
+          highest = matcher.position;
+          if (canCommit && this.chunks[i].final) {
+            this.base = matcher.save();
+            this.committed = i + 1;
+            this.skip = remaining;
+          } else {
+            canCommit = false;
+          }
+        }
+        if (matcher.position < highest) {
+          const s = matcher.save();
+          s.pos = highest;
+          matcher.restore(s);
+        }
+      },
+      rebase() {
+        this.base = matcher.save();
+        this.skip = 0;
+        for (let i = this.committed; i < this.chunks.length; i++) this.skip += this.chunks[i].tokens.length;
+      }
+    };
+  }
+
+  function supportsLocal(rec) {
+    return 'processLocally' in rec || (SR && SR.prototype && 'processLocally' in SR.prototype);
+  }
+
+  async function detectLocal() {
+    if (!SR) return;
+    try {
+      if (typeof SR.available === 'function') {
+        const result = await SR.available({ langs: ['en-US'], processLocally: true });
+        if (result === 'available') localState = 'available';
+        else { localState = 'unavailable'; localDisabled = true; }
+      }
+    } catch (_) {
+      // If the availability check fails, try the feature itself and fall back on error.
+      localState = 'unknown';
+    }
+  }
+  detectLocal();
+
+  function setStatus(text, state, detail) {
+    const s = $('status');
+    if (s.textContent !== text) s.textContent = text;
+    s.dataset.state = state;
+    $('detail').textContent = detail || '';
+  }
+
+  function progressText() {
+    const total = matcher.parsed.display.length;
+    const done = Math.max(0, Math.min(total, matcher.currentDisplay()));
+    return done + ' / ' + total + ' words';
+  }
+
+  function updateStatus() {
+    const play = $('playBtn');
+    play.disabled = settings.mode === 'manual';
+    if (settings.mode === 'manual') {
+      play.textContent = 'Manual';
+    } else {
+      play.textContent = running ? 'Pause' : (matcher.position > 0 ? 'Resume' : 'Start');
+    }
+    const finished = matcher.length > 0 && matcher.position >= matcher.length;
+    if (errorMessage) {
+      setStatus(SR ? 'Paused' : 'No speech support', 'error', errorMessage);
+    } else if (settings.mode === 'auto') {
+      setStatus(running ? 'Autoscrolling' : 'Paused', running ? 'auto' : 'paused',
+        (SR ? '' : 'No speech support · ') + settings.speed + ' wpm · ' + progressText());
+    } else if (settings.mode === 'manual') {
+      setStatus(SR ? 'Paused · Manual' : 'No speech support', SR ? 'paused' : 'unsupported',
+        'Tap a word or scroll · ' + progressText());
+    } else if (running) {
+      if (recognition && recognition.listeningNow) {
+        setStatus('Listening', 'listening',
+          (recognition.localNow ? 'On-device speech' : 'Browser speech service') + ' · ' + progressText());
+      } else {
+        setStatus('Starting microphone…', 'listening', progressText());
+      }
+    } else {
+      setStatus('Paused', 'paused', finished ? 'End of script · Restart to read again' : progressText());
+    }
+    $('progress').style.width = (matcher.length ? 100 * matcher.position / matcher.length : 0) + '%';
+  }
+
+  function stopRecognition() {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+    const old = recognition;
+    recognition = null;
+    tracker = null;
+    if (old) {
+      old.onstart = old.onresult = old.onerror = old.onend = null;
+      try { old.abort(); } catch (_) {}
+    }
+  }
+
+  function scheduleRecognition(delay) {
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (running && settings.mode === 'voice' && !recognition) startRecognition();
+    }, delay);
+  }
+
+  function startRecognition() {
+    if (!SR || !running || settings.mode !== 'voice') return;
+    let rec;
+    try { rec = new SR(); }
+    catch (_) {
+      failSpeech('Speech recognition could not start. Use Tap / scroll or Autoscroll.');
+      return;
+    }
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = 'en-US';
+    rec.maxAlternatives = 1;
+    rec.localNow = false;
+    rec.listeningNow = false;
+
+    if (!localDisabled && supportsLocal(rec)) {
+      try {
+        rec.processLocally = true;
+        rec.localNow = true;
+      } catch (_) {
+        localDisabled = true;
+        try { rec.processLocally = false; } catch (_) {}
+      }
+    }
+
+    recognition = rec;
+    tracker = createTracker();
+    const thisTracker = tracker;
+    const startedAt = Date.now();
+    let fallbackNow = false;
+
+    rec.onstart = () => {
+      if (recognition !== rec) return;
+      rec.listeningNow = true;
+      updateStatus();
+    };
+    rec.onresult = event => {
+      if (recognition !== rec || !running) return;
+      failures = 0;
+      thisTracker.update(event.results);
+      renderPosition(false);
+      if (matcher.position >= matcher.length) pause();
+    };
+    rec.onerror = event => {
+      if (recognition !== rec) return;
+      const err = event.error;
+      if (rec.localNow && !['aborted','no-speech'].includes(err)) {
+        localDisabled = true;
+        fallbackNow = true;
+        return;
+      }
+      if (err === 'not-allowed') {
+        failSpeech('Microphone permission denied. Allow it or use Tap / scroll.');
+      } else if (err === 'service-not-allowed' || err === 'language-not-supported') {
+        failSpeech('Speech service unavailable. Use Tap / scroll or Autoscroll.');
+      } else if (err === 'audio-capture') {
+        failSpeech('No microphone available. Use Tap / scroll or Autoscroll.');
+      } else if (err === 'network') {
+        failures++;
+        if (failures >= 3) failSpeech('Speech service needs a connection. Use Autoscroll or retry.');
+      }
+    };
+    rec.onend = () => {
+      if (recognition !== rec) return;
+      recognition = null;
+      tracker = null;
+      if (running && settings.mode === 'voice') {
+        if (!fallbackNow && Date.now() - startedAt < 1000) failures++;
+        const delay = fallbackNow ? 0 : Math.min(3000, 150 * Math.pow(2, Math.min(failures, 4)));
+        scheduleRecognition(delay);
+        updateStatus();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      recognition = null;
+      tracker = null;
+      if (rec.localNow && !localDisabled) {
+        localDisabled = true;
+        scheduleRecognition(0);
+      } else {
+        failSpeech('Speech recognition could not start. Try again or use Autoscroll.');
+      }
+    }
+    updateStatus();
+  }
+
+  function failSpeech(message) {
+    pause();
+    errorMessage = message;
+    updateStatus();
+  }
+
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator && !wakeLock && running && document.visibilityState === 'visible') {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!running) { lock.release().catch(() => {}); return; }
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      }
+    } catch (_) {}
+  }
+  function releaseAwake() {
+    if (wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      lock.release().catch(() => {});
+    }
+  }
+
+  function pause() {
+    running = false;
+    stopRecognition();
+    releaseAwake();
+    updateStatus();
+  }
+
+  function resume() {
+    if (settings.mode === 'manual') return;
+    if (matcher.length && matcher.position >= matcher.length) moveTo(0);
+    errorMessage = '';
+    failures = 0;
+    running = true;
+    autoAccumulator = 0;
+    lastFrame = 0;
+    if (settings.mode === 'voice') startRecognition();
+    keepAwake();
+    updateStatus();
+  }
+
+  function togglePlay() { if (running) pause(); else resume(); }
+
+  function moveTo(position, keepScroll) {
+    matcher.setPosition(position);
+    autoAccumulator = 0;
+    if (tracker) tracker.rebase();
+    if (running && matcher.position >= matcher.length) pause();
+    renderPosition(true, keepScroll);
+  }
+
+  function restart() {
+    const wasVoice = running && settings.mode === 'voice';
+    errorMessage = '';
+    if (wasVoice) stopRecognition();
+    moveTo(0);
+    if (wasVoice) startRecognition();
+  }
+
+  function setMode(mode) {
+    if (mode === 'voice' && !SR) {
+      notify('This browser has no speech recognition. Use Tap / scroll or Autoscroll.');
+      return;
+    }
+    pause();
+    errorMessage = '';
+    settings.mode = mode;
+    store();
+    applySettings();
+    renderPosition(true);
+  }
+
+  function buildScript(text) {
+    pause();
+    settings.script = text;
+    matcher = M.createMatcher(text);
+    errorMessage = '';
+    const article = $('script');
+    article.replaceChildren();
+    spans = [];
+    previousClasses = [];
+    let paragraph = null;
+    let currentParagraph = -1;
+    matcher.parsed.display.forEach((d, i) => {
+      if (d.paragraph !== currentParagraph) {
+        paragraph = document.createElement('p');
+        article.appendChild(paragraph);
+        currentParagraph = d.paragraph;
+      } else {
+        paragraph.appendChild(document.createTextNode(' '));
+      }
+      const span = document.createElement('span');
+      span.className = 'w';
+      span.textContent = d.text;
+      span.dataset.index = String(i);
+      paragraph.appendChild(span);
+      spans.push(span);
+    });
+    layout();
+    renderPosition(true);
+    store();
+  }
+
+  function layout() {
+    const font = responsiveFont();
+    document.documentElement.style.setProperty('--font', font + 'px');
+    const h = $('reader').clientHeight;
+    $('topSpacer').style.height = Math.max(0, h / 3 - font * 1.5 / 2) + 'px';
+    $('bottomSpacer').style.height = h + 'px';
+    $('script').style.maxWidth = Math.max(320, Math.min(1400, font * 24)) + 'px';
+  }
+
+  function offsetInReader(el) {
+    return el.getBoundingClientRect().top - $('reader').getBoundingClientRect().top + $('reader').scrollTop;
+  }
+
+  function renderPosition(immediate, keepScroll) {
+    const reader = $('reader');
+    const display = matcher.parsed.display;
+    const cur = matcher.currentDisplay();
+    const anchorIndex = spans.length ? Math.min(Math.max(cur, 0), spans.length - 1) : -1;
+    const anchor = anchorIndex >= 0 ? spans[anchorIndex] : null;
+    const lineTop = anchor ? anchor.offsetTop : 0;
+
+    for (const s of previousClasses) s.className = s.dataset.read === '1' ? 'w read' : 'w';
+    previousClasses = [];
+
+    // Update read state only when it changes.
+    for (let i = 0; i < spans.length; i++) {
+      const d = display[i];
+      const isRead = matcher.position >= d.end && (d.end > d.start || matcher.position > d.start || i < cur);
+      const flag = isRead ? '1' : '0';
+      if (spans[i].dataset.read !== flag) {
+        spans[i].dataset.read = flag;
+        spans[i].classList.toggle('read', isRead);
+      }
+    }
+    if (anchor && cur < spans.length) {
+      // Expand across the current visual line.
+      let a = anchorIndex, b = anchorIndex;
+      while (a > 0 && Math.abs(spans[a - 1].offsetTop - lineTop) < 3) a--;
+      while (b + 1 < spans.length && Math.abs(spans[b + 1].offsetTop - lineTop) < 3) b++;
+      for (let i = a; i <= b; i++) {
+        spans[i].classList.add('current-line');
+        previousClasses.push(spans[i]);
+      }
+      anchor.classList.add('current');
+    }
+
+    if (anchor && !keepScroll) {
+      const rect = anchor.getBoundingClientRect();
+      const target = Math.max(0, offsetInReader(anchor) + rect.height / 2 - reader.clientHeight / 3);
+      if (immediate) {
+        scrollTarget = null;
+        reader.scrollTop = target;
+      } else {
+        scrollTarget = target;
+      }
+    } else if (keepScroll) {
+      scrollTarget = null;
+    }
+    updateStatus();
+  }
+
+  function applySettings() {
+    $('content').classList.toggle('mirrored', !!settings.mirrorText);
+    $('video').classList.toggle('mirrored', !!settings.mirrorCamera);
+    $('mirrorTextBtn').setAttribute('aria-pressed', String(!!settings.mirrorText));
+    $('mirrorCameraBtn').setAttribute('aria-pressed', String(!!settings.mirrorCamera));
+    document.querySelectorAll('[data-mode]').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.mode === settings.mode));
+      if (b.dataset.mode === 'voice') b.disabled = !SR;
+    });
+    $('speed').value = String(settings.speed);
+    $('speedOut').textContent = settings.speed + ' wpm';
+    $('panel').hidden = !settings.panelOpen;
+    $('toggleBtn').setAttribute('aria-expanded', String(!!settings.panelOpen));
+    $('toggleBtn').textContent = settings.panelOpen ? 'Hide controls' : 'Controls';
+    $('cameraBtn').textContent = settings.camera ? 'Camera off' : 'Camera on';
+    const speechHint = SR
+      ? 'Voice mode waits when you pause. If offline speech is unavailable, your browser may use its online speech service.'
+      : 'No speech support in this browser. Use Tap / scroll or Autoscroll.';
+    $('speechHint').textContent = speechHint + ' Space: pause/resume. Arrows: move. Tap a word to jump there.';
+  }
+
+  function showCameraMessage(title, help) {
+    $('cameraMessage').hidden = false;
+    $('cameraText').textContent = title;
+    $('cameraHelp').textContent = help || '';
+  }
+
+  async function startCamera() {
+    const request = ++cameraRequest;
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+    $('video').srcObject = null;
+    if (!settings.camera) {
+      showCameraMessage('Camera off', 'The teleprompter still works. Turn the camera on in Controls.');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showCameraMessage('Camera unavailable', 'You can still use the teleprompter. Camera access requires HTTPS or localhost.');
+      return;
+    }
+    showCameraMessage('Starting camera…');
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user' }
+      });
+      if (request !== cameraRequest) {
+        media.getTracks().forEach(t => t.stop());
+        return;
+      }
+      stream = media;
+      $('video').srcObject = media;
+      await $('video').play();
+      if (request !== cameraRequest) return;
+      $('cameraMessage').hidden = true;
+      media.getVideoTracks().forEach(t => t.addEventListener('ended', () => {
+        if (stream === media) showCameraMessage('Camera disconnected', 'Turn the camera off and on in Controls to retry.');
+      }));
+    } catch (err) {
+      if (request !== cameraRequest) return;
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+      showCameraMessage(denied ? 'Camera permission denied' : 'Camera unavailable',
+        'The teleprompter still works. Use Controls to retry the camera.');
+      settings.camera = false;
+      $('cameraBtn').textContent = 'Camera on';
+    }
+  }
+
+  function changeFont(delta) {
+    const current = responsiveFont();
+    const step = current >= 48 ? 6 : 4;
+    settings.fontSize = Math.max(18, Math.min(120, current + delta * step));
+    layout();
+    renderPosition(true);
+    store();
+  }
+
+  function lineTarget(direction) {
+    if (!spans.length) return 0;
+    let idx = Math.min(Math.max(0, matcher.currentDisplay()), spans.length - 1);
+    if (direction < 0 && matcher.currentDisplay() >= spans.length) idx = spans.length - 1;
+    const top = spans[idx].offsetTop;
+    if (direction > 0) {
+      while (idx < spans.length && Math.abs(spans[idx].offsetTop - top) < 3) idx++;
+      return idx >= spans.length ? matcher.length : matcher.parsed.display[idx].start;
+    }
+    while (idx > 0 && spans[idx].offsetTop >= top - 3) idx--;
+    const previousTop = spans[idx].offsetTop;
+    while (idx > 0 && spans[idx - 1].offsetTop >= previousTop - 3) idx--;
+    return matcher.parsed.display[idx].start;
+  }
+
+  function nudge(direction, byLine) {
+    if (byLine) { moveTo(lineTarget(direction)); return; }
+    const display = matcher.parsed.display;
+    let idx = matcher.currentDisplay();
+    if (direction > 0) {
+      if (idx >= display.length) return;
+      idx++;
+      moveTo(idx >= display.length ? matcher.length : display[idx].start);
+    } else {
+      idx = Math.max(0, idx - 1);
+      moveTo(display.length ? display[idx].start : 0);
+    }
+  }
+
+  function openEditor() {
+    pause();
+    $('editorText').value = settings.script;
+    $('editorError').textContent = '';
+    $('editor').showModal();
+  }
+
+  $('editBtn').addEventListener('click', openEditor);
+  $('cancelBtn').addEventListener('click', () => $('editor').close());
+  $('saveBtn').addEventListener('click', () => {
+    const text = $('editorText').value.trim();
+    if (!text) {
+      $('editorError').textContent = 'Enter some script text first.';
+      return;
+    }
+    buildScript(text);
+    $('editor').close();
+  });
+  $('sampleBtn').addEventListener('click', () => {
+    $('editorText').value = SAMPLE;
+    $('editorError').textContent = '';
+  });
+  $('loadBtn').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', async event => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      if (!/\.(txt|md|markdown)$/i.test(file.name)) throw new Error('Choose a .txt or .md file.');
+      if (file.size > 1024 * 1024) throw new Error('Choose a file smaller than 1 MB.');
+      const text = M.markdownToText(await file.text(), file.name);
+      if (!text) throw new Error('That file has no script text.');
+      $('editorText').value = text;
+      $('editorError').textContent = '';
+    } catch (err) {
+      $('editorError').textContent = err.message || 'Could not read that file.';
+    }
+  });
+
+  $('playBtn').addEventListener('click', togglePlay);
+  $('restartBtn').addEventListener('click', restart);
+  $('smallerBtn').addEventListener('click', () => changeFont(-1));
+  $('largerBtn').addEventListener('click', () => changeFont(1));
+  $('backBtn').addEventListener('click', () => nudge(-1, true));
+  $('nextBtn').addEventListener('click', () => nudge(1, true));
+  $('mirrorTextBtn').addEventListener('click', () => {
+    settings.mirrorText = !settings.mirrorText; store(); applySettings();
+  });
+  $('mirrorCameraBtn').addEventListener('click', () => {
+    settings.mirrorCamera = !settings.mirrorCamera; store(); applySettings();
+  });
+  $('cameraBtn').addEventListener('click', () => {
+    settings.camera = !settings.camera; store(); applySettings(); startCamera();
+  });
+  $('toggleBtn').addEventListener('click', () => {
+    settings.panelOpen = !settings.panelOpen; store(); applySettings();
+  });
+  document.querySelectorAll('[data-mode]').forEach(b => {
+    b.addEventListener('click', () => setMode(b.dataset.mode));
+  });
+  $('speed').addEventListener('input', () => {
+    settings.speed = Number($('speed').value);
+    store();
+    applySettings();
+    updateStatus();
+  });
+
+  let suppressClickUntil = 0;
+  $('script').addEventListener('click', event => {
+    if (Date.now() < suppressClickUntil) return;
+    const span = event.target.closest('.w');
+    if (!span) return;
+    moveTo(matcher.parsed.display[Number(span.dataset.index)].start);
+    if (settings.panelOpen) {
+      settings.panelOpen = false;
+      store();
+      applySettings();
+    }
+  });
+
+  function selectFromScroll() {
+    clearTimeout(userScrollTimer);
+    scrollTarget = null;
+    userScrolling = true;
+    userScrollTimer = setTimeout(() => {
+      userScrolling = false;
+      if (!spans.length) return;
+      const reader = $('reader');
+      const target = reader.scrollTop + reader.clientHeight / 3;
+      let lo = 0, hi = spans.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const s = spans[mid];
+        const center = offsetInReader(s) + s.getBoundingClientRect().height / 2;
+        if (center < target) lo = mid + 1;
+        else hi = mid;
+      }
+      // Choose the nearest visual line, then its first word.
+      if (lo > 0) {
+        const c0 = offsetInReader(spans[lo - 1]) + spans[lo - 1].getBoundingClientRect().height / 2;
+        const c1 = offsetInReader(spans[lo]) + spans[lo].getBoundingClientRect().height / 2;
+        if (Math.abs(c0 - target) < Math.abs(c1 - target)) lo--;
+      }
+      const top = spans[lo].offsetTop;
+      while (lo > 0 && Math.abs(spans[lo - 1].offsetTop - top) < 3) lo--;
+      moveTo(matcher.parsed.display[lo].start, false);
+    }, 180);
+  }
+
+  $('reader').addEventListener('wheel', selectFromScroll, { passive: true });
+  let touchY = null;
+  $('reader').addEventListener('touchstart', e => {
+    touchY = e.touches[0] ? e.touches[0].clientY : null;
+  }, { passive: true });
+  $('reader').addEventListener('touchmove', e => {
+    if (touchY === null || !e.touches[0]) return;
+    if (Math.abs(e.touches[0].clientY - touchY) > 8) {
+      suppressClickUntil = Date.now() + 400;
+      selectFromScroll();
+    }
+  }, { passive: true });
+
+  document.addEventListener('keydown', event => {
+    if ($('editor').open) return;
+    const target = event.target;
+    if (target && (target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName) ||
+        (target.tagName === 'INPUT' && target.type !== 'button'))) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'Space' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) togglePlay();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault(); nudge(-1, false);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault(); nudge(1, false);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault(); nudge(-1, true);
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault(); nudge(1, true);
+    } else if (event.key === 'Home') {
+      event.preventDefault(); restart();
+    } else if (event.key === 'Escape' && settings.panelOpen) {
+      settings.panelOpen = false; store(); applySettings();
+    }
+  });
+  document.addEventListener('keyup', event => {
+    if ($('editor').open) return;
+    const target = event.target;
+    if ((event.code === 'Space' || event.key === ' ') && target && target.tagName === 'BUTTON') {
+      event.preventDefault();
+    }
+  });
+
+  function frame(now) {
+    const dt = lastFrame ? Math.min(250, now - lastFrame) : 0;
+    lastFrame = now;
+    if (running && settings.mode === 'auto' && !userScrolling) {
+      autoAccumulator += dt * settings.speed / 60000;
+      if (autoAccumulator >= 1) {
+        const steps = Math.floor(autoAccumulator);
+        autoAccumulator -= steps;
+        const next = Math.min(matcher.length, matcher.position + steps);
+        matcher.setPosition(next);
+        renderPosition(false);
+        if (next >= matcher.length) pause();
+      }
+    }
+    if (scrollTarget !== null && !userScrolling) {
+      const reader = $('reader');
+      const diff = scrollTarget - reader.scrollTop;
+      if (Math.abs(diff) < 1) {
+        reader.scrollTop = scrollTarget;
+        scrollTarget = null;
+      } else {
+        reader.scrollTop += diff * Math.min(1, Math.max(.08, dt / 110));
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  let resizeTimer = null;
+  function onResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { layout(); renderPosition(true); }, 50);
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && running) keepAwake();
+  });
+  window.addEventListener('pagehide', () => {
+    pause();
+    if (stream) stream.getTracks().forEach(t => t.stop());
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && settings.camera) startCamera();
+  });
+
+  applySettings();
+  buildScript(settings.script);
+  startCamera();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
