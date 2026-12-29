@@ -116,23 +116,64 @@ async function main() {
       await load(mock,vp);await ev('localStorage.clear()');await load(mock,vp);
       await wait("document.querySelector('#video').videoWidth>0 && document.querySelector('#cameraMessage').hidden",'camera');
       await delay(150);
-      const info=await ev(`(()=>{
+      const inspectCamera=()=>ev(`(()=>{
         const v=document.querySelector('#video'),c=document.querySelector('#camera').getBoundingClientRect();
         const r=document.querySelector('#reader').getBoundingClientRect(),w=document.querySelector('.w.current');
         const wr=w.getBoundingClientRect(),cs=getComputedStyle(v);
-        return {cameraTop:c.top,cameraRatio:c.height/innerHeight,readerRatio:r.height/innerHeight,
+        const area=document.querySelector('#cameraArea').getBoundingClientRect();
+        const toolbar=document.querySelector('#toolbar').getBoundingClientRect();
+        const btn=document.querySelector('#cameraSizeBtn').getBoundingClientRect();
+        const ratio=v.videoWidth && v.videoHeight ? v.videoWidth/v.videoHeight : 3/4;
+        const contentWidth=cs.objectFit==='cover' ? Math.max(c.width,c.height*ratio) : Math.min(c.width,c.height*ratio);
+        const contentHeight=contentWidth/ratio;
+        return {cameraTop:c.top,cameraBottom:c.bottom,cameraLeft:c.left,cameraRight:c.right,
+          cameraWidth:c.width,cameraHeight:c.height,widthRatio:c.width/innerWidth,
+          centerOffset:Math.abs(c.left+c.width/2-innerWidth/2),
+          videoWidth:v.videoWidth,videoHeight:v.videoHeight,contentWidth,contentHeight,
+          radius:parseFloat(getComputedStyle(document.querySelector('#camera')).borderRadius),
+          cameraRatio:c.height/innerHeight,readerTop:r.top,readerHeight:r.height,readerRatio:r.height/innerHeight,
+          areaBottom:area.bottom,remaining:innerHeight-area.height-toolbar.height,
+          buttonLeft:btn.left,buttonRight:btn.right,
           lineRatio:(wr.top+wr.height/2-r.top)/r.height,font:parseFloat(getComputedStyle(document.querySelector('#script')).fontSize),
           objectFit:cs.objectFit,muted:v.muted,playsinline:v.playsInline,live:v.srcObject.getVideoTracks()[0].readyState,
-          overflow:document.documentElement.scrollWidth>innerWidth,toolbarBottom:document.querySelector('#toolbar').getBoundingClientRect().bottom,
+          overflow:document.documentElement.scrollWidth>innerWidth,toolbarBottom:toolbar.bottom,
           height:innerHeight};
       })()`);
-      assert.ok(info.cameraRatio>=.25&&info.cameraRatio<=.30,JSON.stringify(info));
-      assert.equal(info.cameraTop,0);
+      const checkCamera=i=>{
+        assert.ok(i.cameraRatio<=.281 && i.cameraRatio>0,JSON.stringify(i));
+        assert.ok(i.widthRatio<=.451,JSON.stringify(i));
+        assert.ok(i.centerOffset<=1,JSON.stringify(i));
+        assert.ok(i.cameraTop>=0 && i.cameraBottom<=i.readerTop+1,JSON.stringify(i));
+        assert.ok(i.radius>0);
+        assert.equal(i.objectFit,'contain');
+        assert.ok(Math.abs(i.cameraWidth/i.cameraHeight-i.videoWidth/i.videoHeight)<.01,JSON.stringify(i));
+        assert.ok(i.contentWidth<=i.cameraWidth+1 && i.contentHeight<=i.cameraHeight+1,JSON.stringify(i));
+        assert.ok(i.cameraRight<=i.buttonLeft,JSON.stringify(i));
+        assert.ok(Math.abs(i.readerHeight-i.remaining)<=1,'script uses remaining space '+JSON.stringify(i));
+      };
+      const info=await inspectCamera();
+      checkCamera(info);
       assert.ok(info.readerRatio>.5);
       assert.ok(Math.abs(info.lineRatio-1/3)<.06,JSON.stringify(info));
-      assert.equal(info.objectFit,'cover');assert.equal(info.muted,true);assert.equal(info.playsinline,true);
+      assert.equal(info.muted,true);assert.equal(info.playsinline,true);
       assert.equal(info.live,'live');assert.equal(info.overflow,false);
       assert.ok(info.toolbarBottom<=info.height+1);
+
+      // Cycle M -> L -> S -> M and check that each size preserves the whole frame.
+      const seen={M:info};
+      for(const size of ['L','S','M']){
+        await click('#cameraSizeBtn');
+        assert.equal(await ev("document.querySelector('#cameraSizeLabel').textContent"),size);
+        assert.equal(await ev("JSON.parse(localStorage.getItem('timothy-teleprompter-v1')).cameraSize"),size);
+        seen[size]=await inspectCamera();
+        checkCamera(seen[size]);
+      }
+      assert.ok(seen.S.cameraHeight<seen.M.cameraHeight && seen.M.cameraHeight<seen.L.cameraHeight);
+      await click('#cameraSizeBtn');await click('#cameraSizeBtn');
+      await load(mock,vp);
+      await wait("document.querySelector('#video').videoWidth>0 && document.querySelector('#cameraMessage').hidden",'camera reload');
+      assert.equal(await ev("document.querySelector('#cameraSizeLabel').textContent"),'S','camera size persists');
+      await click('#cameraSizeBtn');
       await screenshot(vp.join('x'));
 
       await click('#playBtn');
@@ -241,7 +282,7 @@ async function main() {
     assert.equal(await ev("document.querySelector('#status').dataset.state"),'error');
     console.log('PASS microphone permission error');
 
-    const denied=mock+"\nnavigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('Denied','NotAllowedError'));\nwindow.SpeechRecognition=undefined;window.webkitSpeechRecognition=undefined;";
+    const denied=mock+"\nif(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('Denied','NotAllowedError'));\nwindow.SpeechRecognition=undefined;window.webkitSpeechRecognition=undefined;";
     await load(mock,[390,844]);await ev('localStorage.clear()');
     await load(denied,[390,844]);
     await wait("document.querySelector('#cameraText').textContent==='Camera permission denied'");
@@ -250,6 +291,42 @@ async function main() {
     assert.equal(await current(),4);
     await screenshot('fallback');
     console.log('PASS denied camera and unsupported speech');
+
+
+    // Replace the camera with a generated portrait stream to verify a second aspect ratio.
+    const portraitMock = mock + `
+      if(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=async constraints=>{
+        window.__cameraConstraints=constraints;
+        const canvas=document.createElement('canvas');canvas.width=360;canvas.height=480;
+        const ctx=canvas.getContext('2d');
+        const draw=()=>{ctx.fillStyle='#174ea6';ctx.fillRect(0,0,360,480);
+          ctx.fillStyle='#ff0000';ctx.fillRect(0,0,360,40);
+          ctx.fillStyle='#00ff00';ctx.fillRect(0,440,360,40);};
+        draw();setInterval(draw,100);
+        return canvas.captureStream(10);
+      };`;
+    await load(mock,[390,844]);await ev('localStorage.clear()');
+
+    // Fallback before the camera supplies dimensions.
+    const pendingMock=mock+"\nif(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=()=>new Promise(()=>{});";
+    await load(pendingMock,[390,844]);
+    const fallback=await ev("(()=>{const r=document.querySelector('#camera').getBoundingClientRect();return r.width/r.height;})()");
+    assert.ok(Math.abs(fallback-.75)<.01,'fallback aspect ratio');
+
+    for(const vp of [[390,844],[844,390],[1920,1200]]){
+      await load(portraitMock,vp);
+      await wait("document.querySelector('#video').videoWidth===360 && document.querySelector('#cameraMessage').hidden",'portrait camera');
+      await delay(150);
+      const p=await ev("(()=>{const v=document.querySelector('#video'),r=v.getBoundingClientRect(),c=document.querySelector('#camera').getBoundingClientRect();return {vw:v.videoWidth,vh:v.videoHeight,w:r.width,h:r.height,cw:c.width,ch:c.height,fit:getComputedStyle(v).objectFit,constraints:window.__cameraConstraints.video};})()");
+      assert.equal(p.fit,'contain');
+      assert.ok(Math.abs(p.w/p.h-p.vw/p.vh)<.01,JSON.stringify(p));
+      assert.ok(Math.abs(p.cw-p.w)<1 && Math.abs(p.ch-p.h)<1);
+      assert.ok(p.w<=vp[0]*.45+1 && p.h<=vp[1]*.281);
+      assert.equal(p.constraints.facingMode,'user');
+      assert.equal(p.constraints.aspectRatio.ideal,vp[1]>=vp[0]?3/4:4/3);
+      await screenshot(vp.join('x')+'-portrait-stream');
+      console.log('PASS portrait stream',vp.join('x'),JSON.stringify({width:+p.w.toFixed(1),height:+p.h.toFixed(1)}));
+    }
 
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
