@@ -1,5 +1,11 @@
 [
   {
+    "id": "hero-credit-casual",
+    "title": "Hero Credit (casual)",
+    "file": "hero-credit-casual.txt",
+    "added": "2026-12-30T12:18:47-05:00"
+  },
+  {
     "id": "hero-homebuyer-credit",
     "title": "Hero Homebuyer Credit",
     "file": "hero-homebuyer-credit.txt",
