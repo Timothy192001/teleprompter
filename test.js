@@ -148,5 +148,10 @@ test('Markdown loading extracts the teleprompter section', () => {
 test('page is self-contained', () => {
   assert.equal((html.match(/<script\b/g) || []).length, 2);
   assert.doesNotMatch(html, /<(?:script|link|img|iframe)\b[^>]*\b(?:src|href)=["']https?:/i);
-  assert.doesNotMatch(html, /\bfetch\s*\(|XMLHttpRequest|@import|url\(\s*["']?https?:/i);
+  assert.doesNotMatch(html, /XMLHttpRequest|@import|url\(\s*["']?https?:/i);
+  // Same-origin library fetches only: every fetch() must target a relative scripts/ path.
+  const fetches = html.match(/\bfetch\s*\([^\n]*/g) || [];
+  assert.ok(fetches.length > 0);
+  for (const f of fetches) assert.match(f, /^fetch\((?:'scripts\/index\.json'|'scripts\/' \+ encodeURIComponent\(item\.file\)), \{ cache: 'no-store'/);
+  assert.match(html, /connect-src 'self';/);
 });

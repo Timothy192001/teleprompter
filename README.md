@@ -12,6 +12,18 @@ The app is one file, `index.html`, with no external dependencies. Scripts and se
 
 If a Markdown file contains a **Teleprompter text** section, loading it uses only that section.
 
+## Script library
+
+Tap **Scripts** to see the scripts published with the app, newest first, and tap one to load it (it resets to the top). The list comes from `scripts/index.json`, and each script is a plain `.txt` file in `scripts/` holding only the words to read. On first open, before you pick a script, the newest library script is shown. A `?s=<id>` link opens one script directly, for example `https://timothy192001.github.io/teleprompter/?s=hypothetical-clinton-rambler`. If you paste or save your own script, it stays until you pick a library script. If the library can't be loaded (offline), your saved script is shown.
+
+To publish a new script from the assistant's computer:
+
+```sh
+/workspace/teleprompter-tools/add_script.sh "Script title" /path/to/script.txt
+```
+
+It copies the file into `scripts/`, adds it to the top of `index.json`, commits, pushes, waits for GitHub Pages, and prints the `?s=` link.
+
 ### Keyboard
 
 - **Space**: pause or resume
@@ -38,6 +50,7 @@ Requires Node.js 22 or newer. No packages are needed.
 ```sh
 node --test test.js
 CHROME_PATH=/usr/bin/google-chrome node browser-test.js
+CHROME_PATH=/usr/bin/google-chrome node library-test.js
 ```
 
 The browser test uses Chrome's fake camera and simulated speech recognition events. Set `SCREENSHOT_DIR` to save screenshots.

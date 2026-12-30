@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080a0d">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="A portable voice-following teleprompter. Scripts stay in your browser.">
 <title>Timothy Campbell — Teleprompter</title>
 <link rel="icon" href="data:,">
@@ -92,6 +92,14 @@
   .dialogActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   #editorError { color: #ffad66; min-height: 0; margin: 6px 0 0; }
   #notice { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 10; max-width: calc(100% - 20px); padding: 10px 14px; border-radius: 10px; background: #f5f7fa; color: #111; font-size: 14px; pointer-events: none; }
+  #scriptsBtn { padding-left: 10px; padding-right: 10px; }
+  #libraryList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  #libraryList button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; padding: 10px 12px; }
+  #libraryList button[aria-current="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #libraryList .libTitle { font-size: 17px; line-height: 1.3; }
+  #libraryList .libMeta { font-size: 13px; font-weight: 500; color: #c1c9d4; }
+  #libraryList button[aria-current="true"] .libMeta { color: #ffe58a; }
+  #libraryStatus { margin: 0 0 10px; color: #c1c9d4; font-size: 14px; line-height: 1.4; }
   @media (min-width: 700px) {
     .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     #script { padding-left: 32px; padding-right: 32px; }
@@ -166,6 +174,7 @@
       <div id="detail">Tap Start to follow your voice</div>
     </div>
     <button id="playBtn" class="primary" type="button">Start</button>
+    <button id="scriptsBtn" type="button" aria-haspopup="dialog" aria-controls="library">Scripts</button>
     <button id="toggleBtn" type="button" aria-expanded="false" aria-controls="panel">Controls</button>
   </div>
 </div>
@@ -183,6 +192,16 @@
   </div>
   <p class="hint">Markdown files with a “Teleprompter text” section load only that section.</p>
   <input id="fileInput" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" hidden>
+</dialog>
+
+<dialog id="library" aria-labelledby="libraryTitle">
+  <h2 id="libraryTitle">Scripts</h2>
+  <p id="libraryStatus" role="status">Loading scripts…</p>
+  <ul id="libraryList"></ul>
+  <div class="dialogActions">
+    <button id="libraryRefreshBtn" type="button">Refresh</button>
+    <button id="libraryCloseBtn" type="button">Close</button>
+  </div>
 </dialog>
 
 <script>
@@ -542,7 +561,9 @@
 
   const defaults = {
     script: SAMPLE, fontSize: null, mirrorText: false, mirrorCamera: true,
-    mode: SR ? 'voice' : 'manual', speed: 140, camera: true, cameraSize: 'M', panelOpen: false
+    mode: SR ? 'voice' : 'manual', speed: 140, camera: true, cameraSize: 'M', panelOpen: false,
+    // '' = never picked (show the newest library script), 'custom' = pasted/saved/loaded, otherwise a library id.
+    scriptChoice: ''
   };
   let settings = Object.assign({}, defaults);
   try {
@@ -559,6 +580,7 @@
   if (!Number.isFinite(settings.fontSize)) settings.fontSize = null;
   if (!['S','M','L'].includes(settings.cameraSize)) settings.cameraSize = 'M';
   settings.speed = Math.max(40, Math.min(300, Number(settings.speed) || 140));
+  if (typeof settings.scriptChoice !== 'string') settings.scriptChoice = '';
 
   let matcher = M.createMatcher(settings.script);
   let spans = [];
@@ -1161,6 +1183,8 @@
       $('editorError').textContent = 'Enter some script text first.';
       return;
     }
+    settings.scriptChoice = 'custom';
+    setScriptParam(null);
     buildScript(text);
     $('editor').close();
   });
@@ -1360,8 +1384,159 @@
     if (event.persisted && settings.camera) startCamera();
   });
 
+  // ---- Script library (scripts/index.json on this site) ----
+  let library = [];
+  let libraryState = 'loading';
+  let currentLibraryId = '';
+  let libraryRequest = 0;
+
+  function setScriptParam(id) {
+    try {
+      const url = new URL(location.href);
+      if (id) url.searchParams.set('s', id);
+      else url.searchParams.delete('s');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    } catch (_) {}
+  }
+
+  function requestedScriptId() {
+    try { return (new URLSearchParams(location.search).get('s') || '').trim(); }
+    catch (_) { return ''; }
+  }
+
+  function safeLibraryFile(file) {
+    return typeof file === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*\.txt$/.test(file) && !file.includes('..');
+  }
+
+  async function fetchLibrary() {
+    const res = await fetch('scripts/index.json', { cache: 'no-store', credentials: 'same-origin' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('Bad manifest');
+    return data.filter(item => item && typeof item.id === 'string' && item.id &&
+      typeof item.title === 'string' && safeLibraryFile(item.file));
+  }
+
+  async function fetchLibraryText(item) {
+    const res = await fetch('scripts/' + encodeURIComponent(item.file), { cache: 'no-store', credentials: 'same-origin' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = (await res.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    if (!text) throw new Error('Empty script');
+    return text;
+  }
+
+  function loadLibraryScript(item, text) {
+    buildScript(text);
+    moveTo(0);
+    $('reader').scrollTop = 0;
+    currentLibraryId = item.id;
+  }
+
+  function formatAdded(value) {
+    const d = new Date(value);
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function renderLibrary() {
+    const list = $('libraryList');
+    list.replaceChildren();
+    const status = $('libraryStatus');
+    if (libraryState === 'loading') status.textContent = 'Loading scripts…';
+    else if (libraryState === 'error') status.textContent = 'Could not load the script list. Check your connection, or paste a script in Controls → Script.';
+    else if (!library.length) status.textContent = 'No scripts in the library yet.';
+    else status.textContent = 'Tap a script to load it. Newest first.';
+    library.forEach((item, i) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.id = item.id;
+      const current = item.id === currentLibraryId && settings.scriptChoice !== 'custom';
+      if (current) b.setAttribute('aria-current', 'true');
+      const title = document.createElement('span');
+      title.className = 'libTitle';
+      title.textContent = item.title;
+      const meta = document.createElement('span');
+      meta.className = 'libMeta';
+      const added = formatAdded(item.added);
+      meta.textContent = [i === 0 ? 'Newest' : '', added ? 'Added ' + added : '', current ? 'Showing now' : ''].filter(Boolean).join(' · ');
+      b.append(title, meta);
+      b.addEventListener('click', () => chooseLibraryScript(item));
+      li.appendChild(b);
+      list.appendChild(li);
+    });
+  }
+
+  async function chooseLibraryScript(item) {
+    pause();
+    try {
+      const text = await fetchLibraryText(item);
+      settings.scriptChoice = item.id;
+      loadLibraryScript(item, text);
+      setScriptParam(item.id);
+      $('library').close();
+      notify('Loaded: ' + item.title);
+    } catch (_) {
+      notify('Could not load that script. Check your connection.');
+    }
+  }
+
+  async function refreshLibrary() {
+    const request = ++libraryRequest;
+    libraryState = 'loading';
+    renderLibrary();
+    try {
+      const items = await fetchLibrary();
+      if (request !== libraryRequest) return items;
+      library = items;
+      libraryState = 'ready';
+    } catch (_) {
+      if (request !== libraryRequest) return null;
+      libraryState = 'error';
+    }
+    renderLibrary();
+    return libraryState === 'ready' ? library : null;
+  }
+
+  async function initLibrary() {
+    const wanted = requestedScriptId();
+    const items = await refreshLibrary();
+    if (!items) {
+      // Offline or unavailable: keep the saved/pasted script already on screen.
+      if (wanted) notify('Could not load that script link. Showing your saved script.');
+      return;
+    }
+    let pick = null;
+    if (wanted) {
+      pick = items.find(item => item.id === wanted) || null;
+      if (!pick) notify('That script link was not found. Showing the latest script instead.');
+    }
+    if (!pick) {
+      if (settings.scriptChoice === 'custom') return;
+      if (settings.scriptChoice) pick = items.find(item => item.id === settings.scriptChoice) || null;
+      if (!pick) pick = items[0] || null;
+    }
+    if (!pick) return;
+    try {
+      const text = await fetchLibraryText(pick);
+      if (wanted && pick.id === wanted) settings.scriptChoice = pick.id;
+      loadLibraryScript(pick, text);
+    } catch (_) {
+      if (wanted) notify('Could not load that script. Showing your saved script.');
+    }
+  }
+
+  $('scriptsBtn').addEventListener('click', () => {
+    pause();
+    $('library').showModal();
+    refreshLibrary();
+  });
+  $('libraryRefreshBtn').addEventListener('click', () => refreshLibrary());
+  $('libraryCloseBtn').addEventListener('click', () => $('library').close());
+
   applySettings();
   buildScript(settings.script);
+  initLibrary();
   startCamera();
   requestAnimationFrame(frame);
 })();
